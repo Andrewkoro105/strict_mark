@@ -474,6 +474,7 @@ dependencies = [
 [[package]]
 name = "code_exec"
 version = "0.2.0"
+source = "git+https://github.com/Andrewkoro105/code_exec.git#de8bda3eb3310451526b3c818d80b23ad4f671ba"
 dependencies = [
  "async-compression",
  "futures-util",
