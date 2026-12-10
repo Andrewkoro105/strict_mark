@@ -139,11 +139,11 @@ pub trait StyleAdd {
 impl StyleAdd for Style {
     fn add(self, b: Self) -> Self {
         Self {
-            lists: self.lists.into_iter().chain(b.lists.into_iter()).collect(),
+            lists: self.lists.into_iter().chain(b.lists).collect(),
             pictures: self
                 .pictures
                 .into_iter()
-                .chain(b.pictures.into_iter())
+                .chain(b.pictures)
                 .collect(),
         }
     }

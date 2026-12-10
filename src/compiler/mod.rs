@@ -1,15 +1,15 @@
 pub mod enumerate;
 pub mod formula;
-pub mod lua;
 pub mod paragraph;
 pub mod resource_insertion;
+pub mod script;
 pub mod text;
 pub mod title;
 
 use crate::{
     compiler::{
-        enumerate::Enumerate, formula::Formula, lua::LuaStyle, paragraph::Paragraph,
-        resource_insertion::ResourceInsertion, title::Title,
+        enumerate::Enumerate, formula::Formula, paragraph::Paragraph,
+        resource_insertion::ResourceInsertion, script::ScriptStyle, title::Title,
     },
     data::ParseData,
     rdocx_decl::{
@@ -23,11 +23,14 @@ use crate::{
         },
     },
 };
+use futures::StreamExt;
+use futures::future::join_all;
 use itertools::MultiUnzip;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     path::{Path, PathBuf},
+    sync::{Arc, RwLock},
 };
 use sugar::hashmap;
 use tracing::warn;
@@ -44,8 +47,14 @@ pub struct Ctx {
     //enumerate_level: Option<(Option<String>, u32)>,
 }
 
-trait Compile<T, R = Option<Vec<rdocx_decl::document::Content>>> {
-    fn compile(&self, ast: &T, ctx: &Ctx, cash: &mut Cash) -> R;
+trait Compile<T, R = Option<ResultCompile>> {
+    fn compile(
+        &self,
+        compiler: &Compiler,
+        ast: &T,
+        ctx: &Ctx,
+        cash: Arc<RwLock<Cash>>,
+    ) -> impl Future<Output = R>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,13 +71,14 @@ pub struct BaseCompilerDataRef<'a, D> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BaseCompiler<S, D> {
-    pub style: LuaStyle<S>,
+    pub style: ScriptStyle<S>,
     pub data: BaseCompilerData<D>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Error {
     NoSuitableStyle(ParseData),
+    ScriptError(script::Error),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -195,98 +205,125 @@ impl Compiler {
     }
 }
 
-type ResultCompile = (
-    Vec<rdocx_decl::document::Content>,
-    Option<rdocx_decl::document::Style>,
-    Vec<Error>,
-);
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ResultCompile<E = Error> {
+    pub content: Vec<rdocx_decl::document::Content>,
+    pub style: Option<rdocx_decl::document::Style>,
+    pub errors: Vec<E>,
+}
 
 impl Compile<ParseData, ResultCompile> for Compiler {
-    fn compile(&self, ast: &ParseData, ctx: &Ctx, cash: &mut Cash) -> ResultCompile {
+    async fn compile(
+        &self,
+        compiler: &Compiler,
+        ast: &ParseData,
+        ctx: &Ctx,
+        cash: Arc<RwLock<Cash>>,
+    ) -> ResultCompile {
         match ast {
             ParseData::List(list) => {
-                let (contents, style, errs): (Vec<_>, Vec<_>, Vec<_>) = list
-                    .iter()
-                    .map(|parse_data| {
-                        <Compiler as Compile<ParseData, ResultCompile>>::compile(
-                            self, parse_data, ctx, cash,
-                        )
-                    })
+                let (contents, style, errs): (Vec<_>, Vec<_>, Vec<_>) =
+                    join_all(list.iter().map(|parse_data| {
+                        let cash = cash.clone();
+                        async move {
+                            <Compiler as Compile<ParseData, ResultCompile>>::compile(
+                                self, compiler, parse_data, ctx, cash,
+                            )
+                            .await
+                            .into()
+                        }
+                    }))
+                    .await
+                    .into_iter()
                     .multiunzip();
-                (
-                    contents.concat(),
-                    style
+
+                ResultCompile {
+                    content: contents.concat(),
+                    style: style
                         .into_iter()
                         .fold(None, |result, style| result.add(style)),
-                    errs.concat(),
-                )
+                    errors: errs.into_iter().flatten().collect(),
+                }
             }
-            ParseData::Title(title) => self
-                .titles
-                .iter()
-                .find_map(|compiler| compiler.compile(title, ctx, cash))
-                .map(|result| (result, None, vec![]))
-                .unwrap_or_else(|| (vec![], None, vec![Error::NoSuitableStyle(ast.clone())])),
-            ParseData::Paragraph(paragraph) => self
-                .paragraphs
-                .iter()
-                .find_map(|compiler| compiler.compile(paragraph, ctx, cash))
-                .map(|result| (result, None, vec![]))
-                .unwrap_or_else(|| (vec![], None, vec![Error::NoSuitableStyle(ast.clone())])),
-            ParseData::PhantomNewLine => (vec![], None, vec![]),
-            ParseData::Enumerate(enumerate) => self
-                .enumerates
-                .iter()
-                .cloned()
-                .find_map(|compiler| (compiler, self).compile(enumerate, ctx, cash))
-                .unwrap_or_else(|| (vec![], None, vec![Error::NoSuitableStyle(ast.clone())])),
-            ParseData::Formula(formula) => self
-                .formulas
-                .iter()
-                .cloned()
-                .find_map(|compiler| compiler.compile(formula, ctx, cash))
-                .map(|result| (result, None, vec![]))
-                .unwrap_or_else(|| (vec![], None, vec![Error::NoSuitableStyle(ast.clone())])),
-            ParseData::Comments(_comments) => (vec![], None, vec![]),
-            ParseData::ResourceInsertion(resource_insertion) => self
-                .resource_insertion
-                .iter()
-                .cloned()
-                .find_map(|compiler| compiler.compile(resource_insertion, ctx, cash))
-                .map(|(result, (id, path))| {
-                    (
-                        result,
-                        Some(rdocx_decl::document::Style {
-                            pictures: hashmap! {
-                                id => path,
-                            },
-                            ..Default::default()
-                        }),
-                        vec![],
-                    )
+            ParseData::Title(title) => Box::pin(
+                futures::stream::iter(self.titles.iter()).filter_map(|title_compiler| {
+                    title_compiler.compile(compiler, title, ctx, cash.clone())
+                }),
+            )
+            .next()
+            .await
+            .unwrap_or_else(|| {
+                ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
+            }),
+            ParseData::Paragraph(paragraph) => {
+                Box::pin(futures::stream::iter(self.paragraphs.iter()).filter_map(
+                    |paragraph_compiler: &BaseCompiler<paragraph::Style, paragraph::Data>| {
+                        paragraph_compiler.compile(compiler, paragraph, ctx, cash.clone())
+                    },
+                ))
+                .next()
+                .await
+                .unwrap_or_else(|| {
+                    ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
                 })
-                .unwrap_or_else(|| (vec![], None, vec![Error::NoSuitableStyle(ast.clone())])),
+            }
+            ParseData::PhantomNewLine => ResultCompile::empty(),
+            ParseData::Enumerate(enumerate) => {
+                Box::pin(futures::stream::iter(self.enumerates.iter()).filter_map(
+                    |enumerate_compiler| enumerate_compiler.compile(compiler, enumerate, ctx, cash.clone()),
+                ))
+                .next()
+                .await
+                .unwrap_or_else(|| {
+                    ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
+                })
+            }
+            ParseData::Formula(formula) => {
+                Box::pin(futures::stream::iter(self.formulas.iter()).filter_map(
+                    |formula_compiler| formula_compiler.compile(compiler, formula, ctx, cash.clone()),
+                ))
+                .next()
+                .await
+                .unwrap_or_else(|| {
+                    ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
+                })
+            }
+            ParseData::Comments(_comments) => ResultCompile::empty(),
+            ParseData::ResourceInsertion(resource_insertion) => Box::pin(
+                futures::stream::iter(self.resource_insertion.iter()).filter_map(
+                    |resource_insertion_compiler| {
+                        resource_insertion_compiler.compile(compiler, resource_insertion, ctx, cash.clone())
+                    },
+                ),
+            )
+            .next()
+            .await
+            .unwrap_or_else(|| {
+                ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
+            }),
             _ => todo!("Not supported: {ast:#?}"),
         }
     }
 }
 
 impl Compiler {
-    pub fn compile(&self, ast: &ParseData) -> (rdocx_decl::document::Document, Vec<Error>) {
-        let (contents, style, errs) = <Compiler as Compile<ParseData, ResultCompile>>::compile(
+    pub async fn compile(&self, ast: &ParseData) -> (rdocx_decl::document::Document, Vec<Error>) {
+        let result = <Compiler as Compile<ParseData, ResultCompile>>::compile(
+            self,
             self,
             ast,
             &Ctx { style_ctx: None },
-            &mut Cash::default(),
-        );
+            Arc::new(RwLock::new(Cash::default())),
+        )
+        .await;
         (
             rdocx_decl::document::Document {
-                contents,
-                stile: style
+                contents: result.content,
+                stile: result.style
                     .map(|style| self.doc_style.clone().add(style))
                     .unwrap_or(self.doc_style.clone()),
             },
-            errs,
+            result.errors,
         )
     }
 }
@@ -345,4 +382,68 @@ impl Ctx {
     //         self.enumerate_level = Some((new_name, 1))
     //     }
     // }
+}
+
+impl ResultCompile {
+    pub fn empty() -> Self {
+        Self {
+            content: vec![],
+            style: None,
+            errors: vec![],
+        }
+    }
+
+    pub fn from_content(content: Vec<rdocx_decl::document::Content>) -> Self {
+        Self {
+            content,
+            style: None,
+            errors: vec![],
+        }
+    }
+
+    pub fn from_style(style: Option<rdocx_decl::document::Style>) -> Self {
+        Self {
+            content: vec![],
+            style,
+            errors: vec![],
+        }
+    }
+
+    pub fn from_errors(errors: Vec<Error>) -> Self {
+        Self {
+            content: vec![],
+            style: None,
+            errors,
+        }
+    }
+
+    pub fn concat(self, value: Self) -> Self {
+        Self {
+            content: [self.content, value.content].concat(),
+            style: self.style.add(value.style),
+            errors: [self.errors, value.errors].into_iter().flatten().collect(),
+        }
+    }
+}
+
+impl From<ResultCompile>
+    for (
+        Vec<rdocx_decl::document::Content>,
+        Option<rdocx_decl::document::Style>,
+        Vec<Error>,
+    )
+{
+    fn from(value: ResultCompile) -> Self {
+        (value.content, value.style, value.errors)
+    }
+}
+
+impl<E> ResultCompile<E> {
+    pub fn map_err<E2>(self, f: impl FnMut(E) -> E2) -> ResultCompile<E2> {
+        ResultCompile {
+            content: self.content,
+            style: self.style,
+            errors: self.errors.into_iter().map(f).collect(),
+        }
+    }
 }

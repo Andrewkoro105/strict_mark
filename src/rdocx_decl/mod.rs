@@ -46,6 +46,16 @@ pub trait ToRdocx<D, T = ()> {
     fn to_rdocx(&self, doc: &mut D, data: T, cash: &mut Cash) -> Vec<Error>;
 }
 
+impl<I> PictureData<I> {
+    pub fn map<I2>(self, f: impl FnOnce(I) -> I2) -> PictureData<I2> {
+        PictureData {
+            rdocx_id: f(self.rdocx_id),
+            height: self.height,
+            wight: self.wight,
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
     use crate::rdocx_decl::{
@@ -178,15 +188,5 @@ mod test {
         doc.save(dir.join("picture.docx")).unwrap();
         doc.save_pdf(dir.join("picture.pdf")).unwrap();
         assert!(err.is_empty());
-    }
-}
-
-impl<I> PictureData<I> {
-    pub fn map<I2>(self, f: impl FnOnce(I) -> I2) -> PictureData<I2> {
-        PictureData {
-            rdocx_id: f(self.rdocx_id),
-            height: self.height,
-            wight: self.wight,
-        }
     }
 }

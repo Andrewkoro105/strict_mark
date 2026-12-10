@@ -1,12 +1,17 @@
+use std::sync::{Arc, RwLock};
+
 use crate::{
     compiler::{BaseCompiler, BaseCompilerDataRef, Compile, Compiler, Ctx, ResultCompile},
     data::{self, EnumerateType},
     rdocx_decl::{
         self,
-        document::StyleAdd,
         list_level::ListLevel,
         paragraph::{ParagraphListLevel, ParagraphListLevelStyle},
     },
+};
+use futures::{
+    StreamExt,
+    future::{OptionFuture},
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,64 +27,68 @@ pub struct Data {
 
 pub type Enumerate = BaseCompiler<Style, Data>;
 
-impl Compile<data::Enumerate<data::ParseData>, Option<ResultCompile>> for (Enumerate, &Compiler) {
-    fn compile(
+impl Compile<data::Enumerate<data::ParseData>> for Enumerate {
+    async fn compile(
         &self,
+        compiler: &Compiler,
         ast: &data::Enumerate<data::ParseData>,
         ctx: &Ctx,
-        cash: &mut super::Cash,
+        cash: Arc<RwLock<super::Cash>>,
     ) -> Option<ResultCompile> {
-        BaseCompilerDataRef::new(
-            &Data {
-                enumerate_type: ast.enumerate_type.clone(),
-            },
-            ctx,
-        )
-        .eq(&self.0.data)
-        .then(|| {
-            self.0
-                .style
-                .compile(ast, &self.0.data)
-                .unwrap_or_else(|style| {
-                    let paragraph_list_level_style =
-                        ParagraphListLevelStyle::unique(style.rdocx_style);
-                    ast.data
-                        .iter()
-                        .map(|ast| {
-                            <Compiler as Compile<
-                                data::ParseData,
-                                ResultCompile,
-                            >>::compile(self.1, ast, ctx, cash)
-                        })
-                        .fold(
-                            (Vec::new(), None, Vec::new()),
-                            |(mut acc_contents, style1, mut acc_errors),
-                             (mut contents, style2, errors): ResultCompile| {
-                                contents.iter_mut().enumerate().for_each(|(i, content)| {
-                                    match content {
-                                        rdocx_decl::document::Content::Paragraph(paragraph) => {
-                                            let paragraph: &mut rdocx_decl::paragraph::Paragraph =
-                                                paragraph;
-                                            if let Some(list_level) =
-                                                paragraph.style.list_level.as_mut()
-                                            {
-                                                list_level.level += 1;
-                                            } else if i == 0 {
-                                                paragraph.style.list_level =
-                                                    Some(ParagraphListLevel {
-                                                        style: paragraph_list_level_style.clone(),
-                                                        level: 1,
-                                                    })
+        OptionFuture::from(
+            BaseCompilerDataRef::new(
+                &Data {
+                    enumerate_type: ast.enumerate_type.clone(),
+                },
+                ctx,
+            )
+            .eq(&self.data)
+            .then_some(async move {
+                self
+                    .style
+                    .compile(ast, &self.data)
+                    .await
+                    .unwrap_or_else(|style: Style| async move {
+                        let paragraph_list_level_style =
+                            ParagraphListLevelStyle::unique(style.rdocx_style);
+                        futures::stream::iter(ast.data
+                            .iter())
+                            .fold(
+                                ResultCompile::empty(),
+                                |result_acc: ResultCompile, ast: &data::ParseData| {
+                                    let cash = cash.clone();
+                                    let paragraph_list_level_style = paragraph_list_level_style.clone();
+                                    async move {
+                                        let mut result =    
+                                        <Compiler as Compile<data::ParseData, ResultCompile>>::compile(
+                                            compiler, compiler, ast, ctx, cash,
+                                        ).await;
+                                        result.content.iter_mut().enumerate().for_each(|(i, content)| {
+                                            match content {
+                                                rdocx_decl::document::Content::Paragraph(paragraph) => {
+                                                    let paragraph: &mut rdocx_decl::paragraph::Paragraph =
+                                                        paragraph;
+                                                    if let Some(list_level) =
+                                                        paragraph.style.list_level.as_mut()
+                                                    {
+                                                        list_level.level += 1;
+                                                    } else if i == 0 {
+                                                        paragraph.style.list_level =
+                                                            Some(ParagraphListLevel {
+                                                                style: paragraph_list_level_style.clone(),
+                                                                level: 1,
+                                                            })
+                                                    }
+                                                }
                                             }
-                                        }
+                                        });
+                                        result_acc.concat(result)
                                     }
-                                });
-                                acc_contents.extend(contents);
-                                acc_errors.extend(errors);
-                                (acc_contents, style1.add(style2), acc_errors)
-                            },
-                        )
-                })
-        })
+                                },
+                            ).await
+                    }).await
+            }),
+        )
+        .await
     }
 }

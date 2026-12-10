@@ -55,7 +55,8 @@ impl From<BaseCli> for Cli {
     }
 }
 
-fn main() {
+#[tokio::main]
+async fn main() {
     let start = Instant::now();
     let cli = Cli::from(BaseCli::parse());
 
@@ -114,7 +115,7 @@ fn main() {
 
             let compiler = Compiler::load(&cli.style_path);
 
-            let (rdocx_decl_ast, compile_errs) = compiler.compile(&ast);
+            let (rdocx_decl_ast, compile_errs) = compiler.compile(&ast).await;
             debug!(
                 "Compile result:\n{}",
                 serde_saphyr::to_string(&rdocx_decl_ast).unwrap()

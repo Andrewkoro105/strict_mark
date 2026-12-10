@@ -1,9 +1,12 @@
-use crate::{compiler::{Compile, Ctx}, data::TextVariants, rdocx_decl::{equation::Equation, paragraph, run::{self, Run}}};
+use std::sync::{Arc, RwLock};
+
+use crate::{compiler::{Compile, Compiler, Ctx}, data::TextVariants, rdocx_decl::{equation::Equation, paragraph, run::{self, Run}}};
 
 pub struct Text;
 
 impl Compile<TextVariants, paragraph::Content> for Text {
-    fn compile(&self, ast: &TextVariants, _ctx: &Ctx, _cash: &mut super::Cash) -> paragraph::Content {
+    async fn compile(&self, 
+        _compiler: &Compiler, ast: &TextVariants, _ctx: &Ctx, _cash: Arc<RwLock<super::Cash>>) -> paragraph::Content {
         match ast {
             TextVariants::PhantomNewLine => Run {
                 contents: vec![run::Content::Text(" ".into())],

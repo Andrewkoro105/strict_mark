@@ -1,8 +1,8 @@
 # Compiler
 - [X] sm -> ast
-- [ ] ast -> rdocx_decl
+- [X] ast -> rdocx_decl
 - [X] rdocx_decl -> rdocx
-- [ ] rdocx -> file
+- [X] rdocx -> file
 ## Parser
 - [X] Comments
 - [X] Enumerate

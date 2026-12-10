@@ -1,14 +1,19 @@
-use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
 use crate::{
-    compiler::{BaseCompiler, BaseCompilerDataRef, Compile, Ctx, text::Text},
+    compiler::{
+        BaseCompiler, BaseCompilerDataRef, Compile, Compiler, Ctx, ResultCompile, text::Text,
+    },
     data,
     rdocx_decl::{
         self,
         run::{self, PictureId, Run},
     },
 };
+use futures::future::{OptionFuture, join_all};
+use itertools::Itertools;
 use serde::{Deserialize, Serialize};
+use sugar::hashmap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Style {
@@ -22,31 +27,27 @@ pub struct Data;
 
 pub type ResourceInsertion = BaseCompiler<Style, Data>;
 
-impl
-    Compile<
-        data::ResourceInsertion,
-        Option<(Vec<rdocx_decl::document::Content>, (PictureId, PathBuf))>,
-    > for ResourceInsertion
-{
-    fn compile(
+impl Compile<data::ResourceInsertion> for ResourceInsertion {
+    async fn compile(
         &self,
+        compiler: &Compiler,
         ast: &data::ResourceInsertion,
         ctx: &Ctx,
-        cash: &mut super::Cash,
-    ) -> Option<(Vec<rdocx_decl::document::Content>, (PictureId, PathBuf))> {
-        BaseCompilerDataRef::new(&Data, ctx)
-            .eq(&self.data)
-            .then(|| {
-                let id = PictureId::unique();
-                (
-                    self.style.compile(ast, &self.data).unwrap_or_else(|style| {
-                        vec![
+        cash: Arc<RwLock<super::Cash>>,
+    ) -> Option<ResultCompile> {
+        OptionFuture::from(BaseCompilerDataRef::new(&Data, ctx).eq(&self.data).then_some(async move {
+                self.style
+                    .compile(ast, &self.data)
+                    .await
+                    .unwrap_or_else(|style: Style| async move {
+                        let id = PictureId::unique();
+                        ResultCompile::from_content(vec![
                             rdocx_decl::paragraph::Paragraph {
                                 contents: vec![
                                     Run {
                                         contents: vec![run::Content::Picture {
                                             id: id.clone(),
-                                            dpi: style.dpi
+                                            dpi: style.dpi,
                                         }],
                                         style: Default::default(),
                                     }
@@ -56,18 +57,33 @@ impl
                             }
                             .into(),
                             rdocx_decl::paragraph::Paragraph {
-                                contents: ast
-                                    .caption
-                                    .iter()
-                                    .map(|text| (Text).compile(text, ctx, cash))
-                                    .collect(),
+                                contents: join_all(
+                                    ast.caption
+                                        .iter()
+                                        .map(|text| {
+                                            let cash = cash.clone();
+                                            async move {
+                                                (Text).compile(compiler, text, ctx, cash).await
+                                            }
+                                        })
+                                        .collect_vec(),
+                                )
+                                .await,
                                 style: style.rdocx_style_for_caption,
                             }
                             .into(),
-                        ]
-                    }),
-                    (id, ast.path.clone()),
-                )
-            })
+                        ])
+                        .concat(ResultCompile::from_style(Some(
+                            rdocx_decl::document::Style {
+                                pictures: hashmap! {
+                                    id => ast.path.clone(),
+                                },
+                                ..Default::default()
+                            },
+                        )))
+                    })
+                    .await
+            }))
+        .await
     }
 }
