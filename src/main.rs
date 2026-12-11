@@ -45,8 +45,12 @@ impl From<BaseCli> for Cli {
     fn from(cli: BaseCli) -> Self {
         let path = cli.path.unwrap_or(PathBuf::from("main.sm"));
         Cli {
-            style_path: cli.style_path.unwrap_or(PathBuf::from("style.yaml")),
-            output_path: path.with_extension("docx"),
+            style_path: cli.style_path.unwrap_or(
+                path.parent()
+                    .map(|path| path.join("style.yaml"))
+                    .unwrap_or(PathBuf::from("style.yaml")),
+            ),
+            output_path: cli.output_path.unwrap_or(path.with_extension("docx")),
             pdf: cli.pdf,
             generate_base_style: cli.generate_base_style,
             debug: cli.debug,
@@ -106,10 +110,7 @@ async fn main() {
     match result {
         Ok((ast, parse_errs)) => {
             if !parse_errs.is_empty() {
-                error!(
-                    "Parse error:\n{:#?}\n",
-                    parse_errs
-                );
+                error!("Parse error:\n{:#?}\n", parse_errs);
             }
             debug!("Parse result:\n{:#?}", ast);
 
@@ -122,19 +123,13 @@ async fn main() {
             );
 
             if !compile_errs.is_empty() {
-                error!(
-                    "Compile error:\n{:#?}\n",
-                    compile_errs
-                );
+                error!("Compile error:\n{:#?}\n", compile_errs);
             }
 
             let (mut rdocx_doc, rdocx_decl_errs) = rdocx_decl_ast.to_rdocx();
 
             if !rdocx_decl_errs.is_empty() {
-                error!(
-                    "To rdocx error:\n{:#?}\n",
-                    rdocx_decl_errs
-                );
+                error!("To rdocx error:\n{:#?}\n", rdocx_decl_errs);
             }
 
             rdocx_doc.save(&cli.output_path).unwrap();
@@ -147,10 +142,7 @@ async fn main() {
             }
         }
         Err(errs) => {
-            error!(
-                "Total parse error:\n{:#?}\n",
-                errs,
-            );
+            error!("Total parse error:\n{:#?}\n", errs,);
         }
     }
 
