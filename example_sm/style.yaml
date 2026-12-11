@@ -1,0 +1,240 @@
+doc_style: {}
+titles:
+- style:
+    Style:
+      rdocx_style:
+        alignment: Center
+        keep_with_next: true
+        keep_together: true
+        borders:
+          Top:
+            style: DotDash
+            size:
+              Pt: 15.0
+            color:
+              Hex: "#000000"
+          Between:
+            style: DotDash
+            size:
+              Pt: 15.0
+            color:
+              Hex: "#ff0000"
+          Left:
+            style: DotDash
+            size:
+              Pt: 15.0
+            color:
+              Hex: "#00ff00"
+          Right:
+            style: DotDash
+            size:
+              Pt: 15.0
+            color:
+              Hex: "#00ffff"
+          Bar:
+            style: DotDash
+            size:
+              Pt: 15.0
+            color:
+              Hex: "#ff00ff"
+          Bottom:
+            style: DotDash
+            size:
+              Pt: 15.0
+            color:
+              Hex: "#0000ff"
+        base_run:
+          bold: true
+          size:
+            Pt: 20.0
+  data:
+    data:
+      level: 1
+    ctx:
+      style_ctx: null
+- style:
+    Style:
+      rdocx_style:
+        alignment: Center
+        keep_with_next: true
+        keep_together: true
+        base_run:
+          bold: true
+          size:
+            Pt: 20.0
+  data:
+    data:
+      level: 2
+    ctx:
+      style_ctx: null
+- style:
+    Style:
+      rdocx_style:
+        keep_with_next: true
+        keep_together: true
+        base_run:
+          bold: true
+          size:
+            Pt: 15.0
+  data:
+    data:
+      level: 3
+    ctx:
+      style_ctx: null
+- style:
+    Style:
+      rdocx_style:
+        keep_with_next: true
+        keep_together: true
+        base_run:
+          bold: true
+          size:
+            Pt: 12.0
+  data:
+    data: null
+    ctx: null
+paragraphs:
+- style:
+    Script:
+      Rhai: |
+        let text_elems = input_data.ast.text;
+        let rdocx_text = [];
+        let text = "";
+        let style  = #{
+          keep_together: true,
+        };
+
+        for elem in text_elems {
+          if "Text" in elem {
+            rdocx_text += #{
+              Run: #{
+                contents: [
+                  #{
+                    Text: elem.Text
+                  }
+                ]
+              }
+            };
+            text += `${text}${elem.Text}`;
+          }
+          else if "Bold" in elem {
+            rdocx_text += #{
+              Run: #{
+                contents: [
+                  #{
+                    Text: elem.Bold
+                  }
+                ]
+              }
+            };
+            text += `${text}${elem.Bold}`;
+          }
+          else if "Italic" in elem {
+            rdocx_text += #{
+              Run: #{
+                contents: [
+                  #{
+                    Text: elem.Italic
+                  }
+                ]
+              }
+            };
+            text += `${text}${elem.Italic}`;
+          }
+          else if "Underlined" in elem {
+            rdocx_text += #{
+              Run: #{
+                contents: [
+                  #{
+                    Text: elem.Underlined
+                  }
+                ]
+              }
+            };
+            text += `${text}${elem.Underlined}`;
+          }
+          else if "StruckThrough" in elem {
+            rdocx_text += #{
+              Run: #{
+                contents: [
+                  #{
+                    Text: elem.StruckThrough
+                  }
+                ]
+              }
+            };
+            text += `${text}${elem.StruckThrough}`;
+          }
+          else if "UnbreakableText" in elem {
+            rdocx_text += #{
+              Run: #{
+                contents: [
+                  #{
+                    Text: elem.UnbreakableText
+                  }
+                ]
+              }
+            };
+            text += `${text}${elem.UnbreakableText}`;
+          }
+          else if "InlineFormula" in elem {
+            rdocx_text += #{
+              Equation: #{
+                latex: elem.InlineFormula,
+                equation_type: "Inline"
+              }
+            };
+          }
+        }
+
+        style += if text.ends_with(":") {
+          #{
+            keep_with_next: true,
+            keep_together: true,
+          }
+        } else {
+          #{}
+        };
+
+        #{
+          content: [
+            #{
+              Paragraph: #{
+                contents: rdocx_text,
+                style: style
+              },
+            }
+          ],
+          style: (),
+          errors: [],
+        }
+  data:
+    data: null
+    ctx: null
+enumerates:
+- style:
+    Style:
+      rdocx_style: []
+  data:
+    data: null
+    ctx: null
+formulas:
+- style:
+    Style:
+      rdocx_style: {}
+  data:
+    data: null
+    ctx: null
+resource_insertion:
+- style:
+    Style:
+      rdocx_style_for_image:
+        alignment: Center
+        keep_with_next: true
+        keep_together: true
+      rdocx_style_for_caption:
+        alignment: Center
+      dpi: 300
+  data:
+    data: null
+    ctx: null
