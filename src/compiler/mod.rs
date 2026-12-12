@@ -3,7 +3,7 @@ pub mod formula;
 pub mod paragraph;
 pub mod resource_insertion;
 pub mod script;
-pub mod text;
+pub mod utils;
 pub mod title;
 
 use crate::{
@@ -79,6 +79,11 @@ pub struct BaseCompiler<S, D> {
 pub enum Error {
     NoSuitableStyle(ParseData),
     ScriptError(script::Error),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum NoScriptError {
+    NoSuitableStyle(ParseData),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,7 +210,7 @@ impl Compiler {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResultCompile<E = Error> {
     pub content: Vec<rdocx_decl::document::Content>,
     pub style: Option<rdocx_decl::document::Style>,
@@ -220,6 +225,7 @@ impl Compile<ParseData, ResultCompile> for Compiler {
         ctx: &Ctx,
         cash: Arc<RwLock<Cash>>,
     ) -> ResultCompile {
+
         match ast {
             ParseData::List(list) => {
                 let (contents, style, errs): (Vec<_>, Vec<_>, Vec<_>) =
@@ -444,6 +450,17 @@ impl<E> ResultCompile<E> {
             content: self.content,
             style: self.style,
             errors: self.errors.into_iter().map(f).collect(),
+        }
+    }
+}
+
+impl TryFrom<Error> for NoScriptError {
+    type Error = ();
+
+    fn try_from(value: Error) -> Result<Self, Self::Error> {
+        match value {
+            Error::NoSuitableStyle(a) => Ok(NoScriptError::NoSuitableStyle(a)),
+            Error::ScriptError(_error) => Err(()),
         }
     }
 }

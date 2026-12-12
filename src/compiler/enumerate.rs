@@ -46,7 +46,7 @@ impl Compile<data::Enumerate<data::ParseData>> for Enumerate {
             .then_some(async move {
                 self
                     .style
-                    .compile(ast, &self.data)
+                    .compile(compiler, ast, &self.data, cash.clone())
                     .await
                     .unwrap_or_else(|style: Style| async move {
                         let paragraph_list_level_style =

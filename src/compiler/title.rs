@@ -2,7 +2,8 @@ use std::sync::{Arc, RwLock};
 
 use crate::{
     compiler::{
-        BaseCompiler, BaseCompilerDataRef, Compile, Compiler, Ctx, ResultCompile, text::Text,
+        BaseCompiler, BaseCompilerDataRef, Compile, Compiler, Ctx, ResultCompile,
+        utils::text_compile,
     },
     data, rdocx_decl,
 };
@@ -35,7 +36,7 @@ impl Compile<data::Title> for Title {
                 .eq(&self.data)
                 .then_some(async move {
                     self.style
-                        .compile(ast, &self.data)
+                        .compile(compiler, ast, &self.data, cash.clone())
                         .await
                         .unwrap_or_else(|style: Style| async move {
                             ResultCompile::from_content(vec![
@@ -44,12 +45,7 @@ impl Compile<data::Title> for Title {
                                         ast.text
                                             .iter()
                                             .cloned()
-                                            .map(|text| {
-                                                let cash = cash.clone();
-                                                async move {
-                                                    (Text).compile(compiler, &text, ctx, cash).await
-                                                }
-                                            })
+                                            .map(|text| async move { text_compile(&text).await })
                                             .collect_vec(),
                                     )
                                     .await,
@@ -57,7 +53,8 @@ impl Compile<data::Title> for Title {
                                 }
                                 .into(),
                             ])
-                        }).await
+                        })
+                        .await
                 }),
         )
         .await

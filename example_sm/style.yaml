@@ -99,95 +99,44 @@ paragraphs:
       Rhai: |
         let text_elems = input_data.ast.text;
         let rdocx_text = [];
-        let text = "";
+        let end_colon = false;
         let style  = #{
           keep_together: true,
         };
 
         for elem in text_elems {
+          rdocx_text += text_compile(elem);
+        }
+
+        for i in range(text_elems.len() - 1, -1, -1) {
+          let elem = text_elems[i];
           if "Text" in elem {
-            rdocx_text += #{
-              Run: #{
-                contents: [
-                  #{
-                    Text: elem.Text
-                  }
-                ]
-              }
-            };
-            text += `${text}${elem.Text}`;
+            end_colon = `${elem.Text}`.ends_with(":");
+            break;
           }
           else if "Bold" in elem {
-            rdocx_text += #{
-              Run: #{
-                contents: [
-                  #{
-                    Text: elem.Bold
-                  }
-                ]
-              }
-            };
-            text += `${text}${elem.Bold}`;
+            end_colon = elem.Bold.ends_with(":");
+            break;
           }
           else if "Italic" in elem {
-            rdocx_text += #{
-              Run: #{
-                contents: [
-                  #{
-                    Text: elem.Italic
-                  }
-                ]
-              }
-            };
-            text += `${text}${elem.Italic}`;
+            end_colon = elem.Italic.ends_with(":");
+            break;
           }
           else if "Underlined" in elem {
-            rdocx_text += #{
-              Run: #{
-                contents: [
-                  #{
-                    Text: elem.Underlined
-                  }
-                ]
-              }
-            };
-            text += `${text}${elem.Underlined}`;
+            end_colon = elem.Underlined.ends_with(":");
+            break;
           }
           else if "StruckThrough" in elem {
-            rdocx_text += #{
-              Run: #{
-                contents: [
-                  #{
-                    Text: elem.StruckThrough
-                  }
-                ]
-              }
-            };
-            text += `${text}${elem.StruckThrough}`;
+            end_colon = elem.StruckThrough.ends_with(":");
+            break;
           }
           else if "UnbreakableText" in elem {
-            rdocx_text += #{
-              Run: #{
-                contents: [
-                  #{
-                    Text: elem.UnbreakableText
-                  }
-                ]
-              }
-            };
-            text += `${text}${elem.UnbreakableText}`;
-          }
-          else if "InlineFormula" in elem {
-            rdocx_text += #{
-              Equation: #{
-                latex: elem.InlineFormula,
-                equation_type: "Inline"
-              }
-            };
+            end_colon = elem.UnbreakableText.ends_with(":");
+            break;
           }
         }
 
-        style += if text.ends_with(":") {
+        style += if end_colon {
           #{
             keep_with_next: true,
             keep_together: true,
