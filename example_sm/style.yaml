@@ -1,3 +1,50 @@
+editor: 
+  Rhai: |
+    fn is_end_colon() {
+        let text_elems = this.text;
+
+        let i = text_elems.len() - 1;
+        while i >= 0 {
+            let elem = text_elems[i];
+            if "Text" in elem {
+                return `${elem.Text}`.ends_with(":");
+            } else if "Bold" in elem {
+                return `${elem.Bold}`.ends_with(":");
+            } else if "Italic" in elem {
+                return `${elem.Italic}`.ends_with(":");
+            } else if "Underlined" in elem {
+                return `${elem.Underlined}`.ends_with(":");
+            } else if "StruckThrough" in elem {
+                return `${elem.StruckThrough}`.ends_with(":");
+            } else if "UnbreakableText" in elem {
+                return `${elem.UnbreakableText}`.ends_with(":");
+            }
+            i -= 1;
+        }
+        false
+    }
+
+    fn editor() {
+        if "List" in this {
+            for i in 0..this.List.len() {
+                this.List[i].editor();
+            }
+        } else if "Paragraph" in this {
+            let has_colon = this.Paragraph.is_end_colon();
+            this = #{
+                Ctx: [
+                    this,
+                    #{
+                        end_colon: has_colon,
+                    }
+                ]
+            };
+        }
+    }
+
+    input_data.ast.editor();
+    [input_data.ast, []]
+
 doc_style: {}
 titles:
 - style:
@@ -52,6 +99,7 @@ titles:
       level: 1
     ctx:
       style_ctx: null
+    local_ctx: null
 - style:
     Style:
       rdocx_style:
@@ -67,6 +115,7 @@ titles:
       level: 2
     ctx:
       style_ctx: null
+    local_ctx: null
 - style:
     Style:
       rdocx_style:
@@ -81,6 +130,7 @@ titles:
       level: 3
     ctx:
       style_ctx: null
+    local_ctx: null
 - style:
     Style:
       rdocx_style:
@@ -93,73 +143,26 @@ titles:
   data:
     data: null
     ctx: null
+    local_ctx: null
 paragraphs:
 - style:
-    Script:
-      Rhai: |
-        let text_elems = input_data.ast.text;
-        let rdocx_text = [];
-        let end_colon = false;
-        let style  = #{
-          keep_together: true,
-        };
-
-        for elem in text_elems {
-          rdocx_text += text_compile(elem);
-        }
-
-        for i in range(text_elems.len() - 1, -1, -1) {
-          let elem = text_elems[i];
-          if "Text" in elem {
-            end_colon = `${elem.Text}`.ends_with(":");
-            break;
-          }
-          else if "Bold" in elem {
-            end_colon = elem.Bold.ends_with(":");
-            break;
-          }
-          else if "Italic" in elem {
-            end_colon = elem.Italic.ends_with(":");
-            break;
-          }
-          else if "Underlined" in elem {
-            end_colon = elem.Underlined.ends_with(":");
-            break;
-          }
-          else if "StruckThrough" in elem {
-            end_colon = elem.StruckThrough.ends_with(":");
-            break;
-          }
-          else if "UnbreakableText" in elem {
-            end_colon = elem.UnbreakableText.ends_with(":");
-            break;
-          }
-        }
-
-        style += if end_colon {
-          #{
-            keep_with_next: true,
-            keep_together: true,
-          }
-        } else {
-          #{}
-        };
-
-        #{
-          content: [
-            #{
-              Paragraph: #{
-                contents: rdocx_text,
-                style: style
-              },
-            }
-          ],
-          style: (),
-          errors: [],
-        }
+    Style:
+      rdocx_style:
+        keep_with_next: true
+        keep_together: true
   data:
     data: null
     ctx: null
+    local_ctx: 
+      end_colon: true
+- style:
+    Style:
+      rdocx_style:
+        keep_together: true
+  data:
+    data: null
+    ctx: null
+    local_ctx: null
 enumerates:
 - style:
     Style:
@@ -167,6 +170,7 @@ enumerates:
   data:
     data: null
     ctx: null
+    local_ctx: null
 formulas:
 - style:
     Style:
@@ -174,6 +178,7 @@ formulas:
   data:
     data: null
     ctx: null
+    local_ctx: null
 resource_insertion:
 - style:
     Style:
@@ -187,3 +192,4 @@ resource_insertion:
   data:
     data: null
     ctx: null
+    local_ctx: null

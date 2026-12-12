@@ -1,0 +1,2 @@
+   Compiling rhai_codegen v3.3.0
+   Compiling rhai v1.27.0

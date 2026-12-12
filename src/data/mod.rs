@@ -124,6 +124,7 @@ pre_final_enums!(
         Enumerate(Enumerate<Self>),
         Code(Code),
         PhantomNewLine,
+        Ctx(Box<Self>, serde_json::Value),
     },
     IntoParse<Error>::parse(parser: impl Fn(&String) -> ParseResult<PreParseData, Error> + Clone),
     {

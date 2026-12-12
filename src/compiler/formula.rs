@@ -27,10 +27,11 @@ impl Compile<data::Formula> for Formula {
         compiler: &Compiler,
         ast: &data::Formula,
         ctx: &Ctx,
+        local_ctx: &serde_json::Value,
         cash: Arc<RwLock<super::Cash>>,
     ) -> Option<ResultCompile> {
         OptionFuture::from(
-            BaseCompilerDataRef::new(&Data {}, ctx)
+            BaseCompilerDataRef::new(&Data {}, ctx, local_ctx)
                 .eq(&self.data)
                 .then_some(async move {
                     self.style

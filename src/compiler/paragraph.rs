@@ -29,6 +29,7 @@ impl Compile<data::Paragraph> for Paragraph {
         compiler: &Compiler,
         ast: &data::Paragraph,
         ctx: &Ctx,
+        local_ctx: &serde_json::Value,
         cash: Arc<RwLock<super::Cash>>,
     ) -> Option<ResultCompile> {
         OptionFuture::from(
@@ -37,6 +38,7 @@ impl Compile<data::Paragraph> for Paragraph {
                     paragraph_type: ast.paragraph_type.clone(),
                 },
                 ctx,
+                local_ctx,
             )
             .eq(&self.data)
             .then_some(async move {

@@ -3,13 +3,17 @@ pub mod formula;
 pub mod paragraph;
 pub mod resource_insertion;
 pub mod script;
-pub mod utils;
 pub mod title;
+pub mod utils;
 
 use crate::{
     compiler::{
-        enumerate::Enumerate, formula::Formula, paragraph::Paragraph,
-        resource_insertion::ResourceInsertion, script::ScriptStyle, title::Title,
+        enumerate::Enumerate,
+        formula::Formula,
+        paragraph::Paragraph,
+        resource_insertion::ResourceInsertion,
+        script::{Script, ScriptStyle},
+        title::Title,
     },
     data::ParseData,
     rdocx_decl::{
@@ -53,6 +57,7 @@ trait Compile<T, R = Option<ResultCompile>> {
         compiler: &Compiler,
         ast: &T,
         ctx: &Ctx,
+        local_ctx: &serde_json::Value,
         cash: Arc<RwLock<Cash>>,
     ) -> impl Future<Output = R>;
 }
@@ -61,12 +66,14 @@ trait Compile<T, R = Option<ResultCompile>> {
 pub struct BaseCompilerData<D> {
     pub data: Option<D>,
     pub ctx: Option<Ctx>,
+    pub local_ctx: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
 pub struct BaseCompilerDataRef<'a, D> {
     pub data: Option<&'a D>,
     pub ctx: Option<&'a Ctx>,
+    pub local_ctx: Option<&'a serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +101,7 @@ pub enum Integration {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Compiler {
+    pub editor: Option<Script>,
     pub doc_style: document::Style,
     pub titles: Vec<Title>,
     pub paragraphs: Vec<Paragraph>,
@@ -105,6 +113,7 @@ pub struct Compiler {
 impl Default for Compiler {
     fn default() -> Self {
         Self {
+            editor: None,
             doc_style: document::Style::default(),
             paragraphs: vec![Paragraph {
                 data: BaseCompilerData::none(),
@@ -223,9 +232,9 @@ impl Compile<ParseData, ResultCompile> for Compiler {
         compiler: &Compiler,
         ast: &ParseData,
         ctx: &Ctx,
+        local_ctx: &serde_json::Value,
         cash: Arc<RwLock<Cash>>,
     ) -> ResultCompile {
-
         match ast {
             ParseData::List(list) => {
                 let (contents, style, errs): (Vec<_>, Vec<_>, Vec<_>) =
@@ -233,7 +242,12 @@ impl Compile<ParseData, ResultCompile> for Compiler {
                         let cash = cash.clone();
                         async move {
                             <Compiler as Compile<ParseData, ResultCompile>>::compile(
-                                self, compiler, parse_data, ctx, cash,
+                                self,
+                                compiler,
+                                parse_data,
+                                ctx,
+                                Default::default(),
+                                cash,
                             )
                             .await
                             .into()
@@ -253,7 +267,7 @@ impl Compile<ParseData, ResultCompile> for Compiler {
             }
             ParseData::Title(title) => Box::pin(
                 futures::stream::iter(self.titles.iter()).filter_map(|title_compiler| {
-                    title_compiler.compile(compiler, title, ctx, cash.clone())
+                    title_compiler.compile(compiler, title, ctx, local_ctx, cash.clone())
                 }),
             )
             .next()
@@ -264,7 +278,13 @@ impl Compile<ParseData, ResultCompile> for Compiler {
             ParseData::Paragraph(paragraph) => {
                 Box::pin(futures::stream::iter(self.paragraphs.iter()).filter_map(
                     |paragraph_compiler: &BaseCompiler<paragraph::Style, paragraph::Data>| {
-                        paragraph_compiler.compile(compiler, paragraph, ctx, cash.clone())
+                        paragraph_compiler.compile(
+                            compiler,
+                            paragraph,
+                            ctx,
+                            local_ctx,
+                            cash.clone(),
+                        )
                     },
                 ))
                 .next()
@@ -274,31 +294,37 @@ impl Compile<ParseData, ResultCompile> for Compiler {
                 })
             }
             ParseData::PhantomNewLine => ResultCompile::empty(),
-            ParseData::Enumerate(enumerate) => {
-                Box::pin(futures::stream::iter(self.enumerates.iter()).filter_map(
-                    |enumerate_compiler| enumerate_compiler.compile(compiler, enumerate, ctx, cash.clone()),
-                ))
-                .next()
-                .await
-                .unwrap_or_else(|| {
-                    ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
-                })
-            }
-            ParseData::Formula(formula) => {
-                Box::pin(futures::stream::iter(self.formulas.iter()).filter_map(
-                    |formula_compiler| formula_compiler.compile(compiler, formula, ctx, cash.clone()),
-                ))
-                .next()
-                .await
-                .unwrap_or_else(|| {
-                    ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
-                })
-            }
+            ParseData::Enumerate(enumerate) => Box::pin(
+                futures::stream::iter(self.enumerates.iter()).filter_map(|enumerate_compiler| {
+                    enumerate_compiler.compile(compiler, enumerate, ctx, local_ctx, cash.clone())
+                }),
+            )
+            .next()
+            .await
+            .unwrap_or_else(|| {
+                ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
+            }),
+            ParseData::Formula(formula) => Box::pin(
+                futures::stream::iter(self.formulas.iter()).filter_map(|formula_compiler| {
+                    formula_compiler.compile(compiler, formula, ctx, local_ctx, cash.clone())
+                }),
+            )
+            .next()
+            .await
+            .unwrap_or_else(|| {
+                ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
+            }),
             ParseData::Comments(_comments) => ResultCompile::empty(),
             ParseData::ResourceInsertion(resource_insertion) => Box::pin(
                 futures::stream::iter(self.resource_insertion.iter()).filter_map(
                     |resource_insertion_compiler| {
-                        resource_insertion_compiler.compile(compiler, resource_insertion, ctx, cash.clone())
+                        resource_insertion_compiler.compile(
+                            compiler,
+                            resource_insertion,
+                            ctx,
+                            local_ctx,
+                            cash.clone(),
+                        )
                     },
                 ),
             )
@@ -307,29 +333,47 @@ impl Compile<ParseData, ResultCompile> for Compiler {
             .unwrap_or_else(|| {
                 ResultCompile::from_errors(vec![Error::NoSuitableStyle(ast.clone())])
             }),
+            ParseData::Ctx(ast, local_ctx) => {
+                Box::pin(<Compiler as Compile<ParseData, ResultCompile>>::compile(
+                    self, compiler, ast, ctx, local_ctx, cash,
+                ))
+                .await
+            }
             _ => todo!("Not supported: {ast:#?}"),
         }
     }
 }
 
 impl Compiler {
-    pub async fn compile(&self, ast: &ParseData) -> (rdocx_decl::document::Document, Vec<Error>) {
+    pub async fn compile(&self, ast: ParseData) -> (rdocx_decl::document::Document, Vec<Error>) {
+        let cash = Arc::new(RwLock::new(Cash::default()));
+        let (ast, editor_errors) = if let Some(script) = &self.editor {
+            script.editor(ast, cash.clone()).await
+        } else {
+            (ast.clone(), vec![])
+        };
         let result = <Compiler as Compile<ParseData, ResultCompile>>::compile(
             self,
             self,
-            ast,
-            &Ctx { style_ctx: None },
-            Arc::new(RwLock::new(Cash::default())),
+            &ast,
+            &Ctx::default(),
+            &Default::default(),
+            cash,
         )
         .await;
         (
             rdocx_decl::document::Document {
                 contents: result.content,
-                stile: result.style
+                stile: result
+                    .style
                     .map(|style| self.doc_style.clone().add(style))
                     .unwrap_or(self.doc_style.clone()),
             },
-            result.errors,
+            result
+                .errors
+                .into_iter()
+                .chain(editor_errors.into_iter().map(Error::ScriptError))
+                .collect(),
         )
     }
 }
@@ -347,16 +391,23 @@ impl<'a, D: PartialEq<D>> PartialEq<BaseCompilerData<D>> for BaseCompilerDataRef
             .as_ref()
             .zip(other.ctx.as_ref())
             .is_none_or(|(d, od)| *d == od);
+        
+        let local_ctx = self
+            .local_ctx
+            .as_ref()
+            .zip(other.local_ctx.as_ref())
+            .is_none_or(|(d, od)| *d == od);
 
-        data && ctx
+        data && ctx && local_ctx
     }
 }
 
 impl<'a, D> BaseCompilerDataRef<'a, D> {
-    fn new(data: &'a D, ctx: &'a Ctx) -> Self {
+    fn new(data: &'a D, ctx: &'a Ctx, local_ctx: &'a serde_json::Value) -> Self {
         Self {
             data: Some(data),
             ctx: Some(ctx),
+            local_ctx: Some(local_ctx),
         }
     }
 }
@@ -366,6 +417,7 @@ impl<D> BaseCompilerData<D> {
         Self {
             data: None,
             ctx: None,
+            local_ctx: None,
         }
     }
 }
@@ -374,7 +426,8 @@ impl<D> From<D> for BaseCompilerData<D> {
     fn from(value: D) -> Self {
         Self {
             data: Some(value),
-            ctx: Some(Ctx::default()),
+            ctx: None,
+            local_ctx: None,
         }
     }
 }

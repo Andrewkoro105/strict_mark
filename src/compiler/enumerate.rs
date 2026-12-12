@@ -33,6 +33,7 @@ impl Compile<data::Enumerate<data::ParseData>> for Enumerate {
         compiler: &Compiler,
         ast: &data::Enumerate<data::ParseData>,
         ctx: &Ctx,
+        local_ctx: &serde_json::Value,
         cash: Arc<RwLock<super::Cash>>,
     ) -> Option<ResultCompile> {
         OptionFuture::from(
@@ -41,6 +42,7 @@ impl Compile<data::Enumerate<data::ParseData>> for Enumerate {
                     enumerate_type: ast.enumerate_type.clone(),
                 },
                 ctx,
+                local_ctx,
             )
             .eq(&self.data)
             .then_some(async move {
@@ -61,7 +63,7 @@ impl Compile<data::Enumerate<data::ParseData>> for Enumerate {
                                     async move {
                                         let mut result =    
                                         <Compiler as Compile<data::ParseData, ResultCompile>>::compile(
-                                            compiler, compiler, ast, ctx, cash,
+                                            compiler, compiler, ast, ctx, local_ctx, cash,
                                         ).await;
                                         result.content.iter_mut().enumerate().for_each(|(i, content)| {
                                             match content {
